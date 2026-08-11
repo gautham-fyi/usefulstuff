@@ -216,6 +216,35 @@ select {
   font-size: 1.15rem;
 }
 
+.header-github {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.7rem;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.header-github:hover {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+  text-decoration: none;
+}
+
+.header-github-icon {
+  display: grid;
+  place-items: center;
+  line-height: 0;
+}
+
+.header-github-icon svg {
+  display: block;
+}
+
 .site-main {
   animation: rise 0.65s ease both;
   animation-delay: 0.05s;
@@ -843,8 +872,7 @@ textarea.input {
   }
 
   .site-header {
-    align-items: flex-start;
-    flex-direction: column;
+    align-items: center;
   }
 
   .grid-2,
