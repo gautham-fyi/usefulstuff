@@ -1,0 +1,55 @@
+{
+  "name": "usefulstuff",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Client-side utility toolkit — no accounts, no uploads, works offline after first visit.",
+  "license": "MIT",
+  "author": "gautham-fyi",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gautham-fyi/usefulstuff.git"
+  },
+  "bugs": {
+    "url": "https://github.com/gautham-fyi/usefulstuff/issues"
+  },
+  "homepage": "https://github.com/gautham-fyi/usefulstuff#readme",
+  "keywords": [
+    "utilities",
+    "devtools",
+    "client-side",
+    "pwa",
+    "cloudflare-pages",
+    "vite"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "deploy": "npm run build && wrangler pages deploy dist",
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test",
+    "test:fixtures": "node test/generate-fixtures.mjs",
+    "icons": "node scripts/generate-icons.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.62.1",
+    "@types/qrcode": "^1.5.6",
+    "typescript": "~6.0.2",
+    "vite": "^8.2.0",
+    "vite-plugin-pwa": "^1.3.0",
+    "vitest": "^4.1.10",
+    "wrangler": "^4.28.0"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/syne": "^5.3.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.2.108",
+    "qrcode": "^1.5.4"
+  }
+}

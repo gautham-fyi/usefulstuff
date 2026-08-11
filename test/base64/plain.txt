@@ -1,0 +1,2 @@
+Hello Useful Stuff — unicode ✓ café 日本語
+Line two for encode/decode round trips.

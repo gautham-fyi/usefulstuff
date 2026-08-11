@@ -1,0 +1,5 @@
+/*
+  SPA fallback — serve index.html for client routes like /uuid.
+  Static files in /public and the build still win when they exist.
+*/
+/*    /index.html   200

@@ -1,0 +1,35 @@
+name: Feature request
+description: Suggest a new tool or improvement
+title: "[feat] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        New tools must stay client-side: no accounts, no uploading user content to an app backend.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to do that is awkward or missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Sketch the tool or change. Note any libraries you’d need.
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Privacy / network notes
+      description: Does this need any network calls? If yes, to whom and why?
+      value: "Runs entirely in the browser."
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

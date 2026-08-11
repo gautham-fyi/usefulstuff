@@ -1,0 +1,8 @@
+{
+  "invoice": "ZNT-INV-27-0018",
+  "total": 1280.5,
+  "items": [
+    { "sku": "CDN-1", "qty": 2 },
+    { "sku": "FAV-9", "qty": 1 }
+  ]
+}

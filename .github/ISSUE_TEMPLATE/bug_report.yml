@@ -1,0 +1,65 @@
+name: Bug report
+description: Something isn’t working as expected
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please search existing issues first.
+        Security problems → see SECURITY.md (do not file a public bug).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Clear description of the bug.
+      placeholder: When I open UUID / ID and click Generate…
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool (if applicable)
+      options:
+        - Home / shell
+        - Drive → CDN
+        - PDF fill & sign
+        - Image format
+        - Image → favicon
+        - Image compress
+        - Color from image
+        - QR code
+        - Speed test
+        - UUID / ID
+        - OpenSSL keygen
+        - Hash
+        - Timestamp
+        - Base64
+        - JSON format
+        - Other / not sure
+  - type: input
+    id: browser
+    attributes:
+      label: Browser / OS
+      placeholder: Firefox 140 on macOS 15
+  - type: textarea
+    id: extra
+    attributes:
+      label: Extra context
+      description: Screenshots, console errors, network notes…
