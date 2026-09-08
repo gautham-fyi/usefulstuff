@@ -2,6 +2,58 @@ import { PDFCheckBox, PDFDocument, PDFDropdown, PDFTextField } from 'pdf-lib'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { downloadBlob, el, field, panel } from '../lib/dom'
+import { knockoutPaperFromContext } from '../lib/signature-image'
+import {
+  clampStamp,
+  MIN_STAMP_WIDTH,
+  resizeStamp,
+  type ResizeHandle,
+} from '../lib/stamp-geometry'
+
+const STAMP_HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
+
+function applyStampLayout(
+  node: HTMLElement,
+  placement: { x: number; y: number; width: number; height: number },
+  scale: number,
+  pdfPageHeight: number,
+) {
+  node.style.width = `${placement.width * scale}px`
+  node.style.height = `${placement.height * scale}px`
+  node.style.left = `${placement.x * scale}px`
+  node.style.top = `${(pdfPageHeight - placement.y - placement.height) * scale}px`
+}
+
+function encodeTransparentSignature(source: HTMLCanvasElement): Promise<{
+  bytes: Uint8Array
+  blob: Blob
+  width: number
+  height: number
+}> {
+  const canvas = document.createElement('canvas')
+  canvas.width = source.width
+  canvas.height = source.height
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return Promise.reject(new Error('Canvas unsupported.'))
+  ctx.drawImage(source, 0, 0)
+  knockoutPaperFromContext(ctx, canvas.width, canvas.height)
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        reject(new Error('Encode failed.'))
+        return
+      }
+      void blob.arrayBuffer().then((buf) =>
+        resolve({
+          bytes: new Uint8Array(buf),
+          blob,
+          width: canvas.width,
+          height: canvas.height,
+        }),
+      )
+    }, 'image/png')
+  })
+}
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker
 
@@ -138,8 +190,8 @@ export function mountPdfFillSign(root: HTMLElement) {
   const sigWidthInput = el('input', {
     class: 'input',
     type: 'number',
-    min: '40',
-    max: '400',
+    min: String(MIN_STAMP_WIDTH),
+    max: '600',
     value: '160',
   }) as HTMLInputElement
 
@@ -197,16 +249,18 @@ export function mountPdfFillSign(root: HTMLElement) {
   let signatureUrl: string | null = null
   let signatureAspect = sigPad.height / sigPad.width
   let drawing = false
+  let selectedId: string | null = null
+  let displayScale = 1
+  let previewRo: ResizeObserver | null = null
 
   const setStatus = (text: string, state: 'idle' | 'ok' | 'error' | 'busy' = 'idle') => {
     status.textContent = text
     status.dataset.state = state
   }
 
-  const sigCtx = sigPad.getContext('2d')
+  const sigCtx = sigPad.getContext('2d', { willReadFrequently: true })
   if (sigCtx) {
-    sigCtx.fillStyle = '#ffffff'
-    sigCtx.fillRect(0, 0, sigPad.width, sigPad.height)
+    sigCtx.clearRect(0, 0, sigPad.width, sigPad.height)
     sigCtx.strokeStyle = '#3d3929'
     sigCtx.lineWidth = 2.2
     sigCtx.lineCap = 'round'
@@ -215,8 +269,7 @@ export function mountPdfFillSign(root: HTMLElement) {
 
   const clearPad = () => {
     if (!sigCtx) return
-    sigCtx.fillStyle = '#ffffff'
-    sigCtx.fillRect(0, 0, sigPad.width, sigPad.height)
+    sigCtx.clearRect(0, 0, sigPad.width, sigPad.height)
   }
 
   const pointerPos = (e: PointerEvent) => {
@@ -248,9 +301,6 @@ export function mountPdfFillSign(root: HTMLElement) {
   sigPad.addEventListener('pointercancel', endDraw)
 
   const captureSignatureFromPad = async () => {
-    const blob = await new Promise<Blob | null>((resolve) => sigPad.toBlob(resolve, 'image/png'))
-    if (!blob) throw new Error('Could not capture signature.')
-    // Reject empty/near-white pads by checking ink roughly
     const sample = sigCtx?.getImageData(0, 0, sigPad.width, sigPad.height)
     if (sample) {
       let ink = 0
@@ -258,13 +308,15 @@ export function mountPdfFillSign(root: HTMLElement) {
         const r = sample.data[i]!
         const g = sample.data[i + 1]!
         const b = sample.data[i + 2]!
-        if (r + g + b < 720) ink++
+        const a = sample.data[i + 3]!
+        if (a > 40 && r + g + b < 720) ink++
       }
       if (ink < 8) throw new Error('Draw a signature on the pad first (or upload an image).')
     }
-    signaturePng = new Uint8Array(await blob.arrayBuffer())
+    const encoded = await encodeTransparentSignature(sigPad)
+    signaturePng = encoded.bytes
     if (signatureUrl) URL.revokeObjectURL(signatureUrl)
-    signatureUrl = URL.createObjectURL(blob)
+    signatureUrl = URL.createObjectURL(encoded.blob)
     signatureAspect = sigPad.height / sigPad.width
   }
 
@@ -327,84 +379,229 @@ export function mountPdfFillSign(root: HTMLElement) {
   }
 
   const clampPlacement = (p: Placement) => {
-    p.x = Math.max(0, Math.min(p.x, pageWidth - p.width))
-    p.y = Math.max(0, Math.min(p.y, pageHeight - p.height))
+    const next = clampStamp(p, pageWidth, pageHeight)
+    p.x = next.x
+    p.y = next.y
+    p.width = next.width
+    p.height = next.height
   }
 
-  const mountStamp = (stage: HTMLElement, placement: Placement, displayScale: number) => {
+  const paintSelection = () => {
+    for (const node of previewHost.querySelectorAll('.pdf-sig-stamp')) {
+      node.classList.toggle('is-selected', node.getAttribute('data-id') === selectedId)
+    }
+    const selected = placements.find((p) => p.id === selectedId)
+    if (selected) sigWidthInput.value = String(Math.round(selected.width))
+  }
+
+  const layoutPlacedStamps = () => {
+    const stage = previewHost.querySelector('.pdf-preview-stage')
+    const canvas = stage?.querySelector('canvas')
+    if (!stage || !canvas || !pageWidth) return
+    displayScale = canvas.getBoundingClientRect().width / pageWidth
+    for (const node of stage.querySelectorAll<HTMLElement>('.pdf-sig-stamp')) {
+      const p = placements.find((pl) => pl.id === node.dataset.id)
+      if (p) applyStampLayout(node, p, displayScale, pageHeight)
+    }
+  }
+
+  const removePlacement = (id: string) => {
+    placements = placements.filter((p) => p.id !== id)
+    if (selectedId === id) selectedId = null
+    previewHost.querySelector(`[data-id="${CSS.escape(id)}"]`)?.remove()
+    paintSelection()
+    setStatus('Signature stamp removed.', 'ok')
+  }
+
+  const mountStamp = (stage: HTMLElement, placement: Placement) => {
     if (!signatureUrl) return
 
-    const stamp = el('img', {
+    const stamp = el('div', {
       class: 'pdf-sig-stamp',
+      'data-id': placement.id,
+    })
+    if (placement.id === selectedId) stamp.classList.add('is-selected')
+
+    const img = el('img', {
+      class: 'pdf-sig-stamp-img',
       src: signatureUrl,
       alt: 'Signature',
       draggable: 'false',
     }) as HTMLImageElement
 
-    const applyDomPos = () => {
-      stamp.style.width = `${placement.width * displayScale}px`
-      stamp.style.height = `${placement.height * displayScale}px`
-      stamp.style.left = `${placement.x * displayScale}px`
-      stamp.style.top = `${(pageHeight - placement.y - placement.height) * displayScale}px`
-    }
-    applyDomPos()
+    const removeBtn = el(
+      'button',
+      {
+        class: 'pdf-sig-remove',
+        type: 'button',
+        'aria-label': 'Remove signature',
+      },
+      ['×'],
+    ) as HTMLButtonElement
 
-    let drag:
+    stamp.append(img, removeBtn)
+    for (const name of STAMP_HANDLES) {
+      stamp.append(
+        el('button', {
+          class: 'pdf-sig-handle',
+          type: 'button',
+          tabindex: '-1',
+          'data-handle': name,
+          'aria-label': `Resize ${name}`,
+        }),
+      )
+    }
+
+    applyStampLayout(stamp, placement, displayScale, pageHeight)
+
+    type Gesture =
       | {
+          kind: 'move'
           pointerId: number
           startClientX: number
           startClientY: number
           originX: number
           originY: number
         }
-      | null = null
+      | {
+          kind: 'resize'
+          pointerId: number
+          handle: ResizeHandle
+          origin: { x: number; y: number; width: number; height: number }
+        }
 
-    stamp.addEventListener('pointerdown', (e) => {
-      if (placing) return
-      e.preventDefault()
-      e.stopPropagation()
-      drag = {
-        pointerId: e.pointerId,
-        startClientX: e.clientX,
-        startClientY: e.clientY,
-        originX: placement.x,
-        originY: placement.y,
+    let gesture: Gesture | null = null
+
+    const pointerToPdf = (e: PointerEvent) => {
+      const rect = stage.getBoundingClientRect()
+      return {
+        x: (e.clientX - rect.left) / displayScale,
+        y: pageHeight - (e.clientY - rect.top) / displayScale,
       }
-      stamp.setPointerCapture(e.pointerId)
-      stamp.classList.add('is-dragging')
-      setStatus('Drag to move · release to set position.', 'busy')
-    })
+    }
 
-    stamp.addEventListener('pointermove', (e) => {
-      if (!drag || e.pointerId !== drag.pointerId) return
-      const dx = (e.clientX - drag.startClientX) / displayScale
-      const dy = (e.clientY - drag.startClientY) / displayScale
-      // Screen Y down → PDF Y up
-      placement.x = drag.originX + dx
-      placement.y = drag.originY - dy
-      clampPlacement(placement)
-      applyDomPos()
-    })
+    const selectThis = () => {
+      selectedId = placement.id
+      paintSelection()
+    }
 
-    const endDrag = (e: PointerEvent) => {
-      if (!drag || e.pointerId !== drag.pointerId) return
-      drag = null
+    const applyGesture = (e: PointerEvent) => {
+      if (!gesture || e.pointerId !== gesture.pointerId) return
+      if (gesture.kind === 'move') {
+        const dx = (e.clientX - gesture.startClientX) / displayScale
+        const dy = (e.clientY - gesture.startClientY) / displayScale
+        placement.x = gesture.originX + dx
+        placement.y = gesture.originY - dy
+        clampPlacement(placement)
+      } else {
+        const pdf = pointerToPdf(e)
+        const next = resizeStamp(
+          gesture.origin,
+          gesture.handle,
+          pdf.x,
+          pdf.y,
+          pageWidth,
+          pageHeight,
+        )
+        placement.x = next.x
+        placement.y = next.y
+        placement.width = next.width
+        placement.height = next.height
+        sigWidthInput.value = String(Math.round(placement.width))
+      }
+      applyStampLayout(stamp, placement, displayScale, pageHeight)
+    }
+
+    const stopGesture = (e: PointerEvent) => {
+      if (!gesture || e.pointerId !== gesture.pointerId) return
+      const kind = gesture.kind
+      gesture = null
       stamp.classList.remove('is-dragging')
+      window.removeEventListener('pointermove', applyGesture)
+      window.removeEventListener('pointerup', stopGesture)
+      window.removeEventListener('pointercancel', stopGesture)
       setStatus(
-        `Moved signature on page ${pageIndex + 1}. Drag again anytime, or download when ready.`,
+        kind === 'resize'
+          ? `Resized signature on page ${pageIndex + 1}. Drag or resize anytime.`
+          : `Moved signature on page ${pageIndex + 1}. Drag or resize anytime.`,
         'ok',
       )
     }
-    stamp.addEventListener('pointerup', endDrag)
-    stamp.addEventListener('pointercancel', endDrag)
+
+    const startGesture = (next: Gesture, target: HTMLElement, pointerId: number) => {
+      gesture = next
+      stamp.classList.add('is-dragging')
+      target.setPointerCapture(pointerId)
+      window.addEventListener('pointermove', applyGesture)
+      window.addEventListener('pointerup', stopGesture)
+      window.addEventListener('pointercancel', stopGesture)
+    }
+
+    stamp.addEventListener('pointerdown', (e) => {
+      if (placing) return
+      const target = e.target
+      if (target instanceof HTMLElement && target.closest('.pdf-sig-remove')) return
+      if (target instanceof HTMLElement && target.closest('.pdf-sig-handle')) return
+      e.preventDefault()
+      e.stopPropagation()
+      selectThis()
+      startGesture(
+        {
+          kind: 'move',
+          pointerId: e.pointerId,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          originX: placement.x,
+          originY: placement.y,
+        },
+        stamp,
+        e.pointerId,
+      )
+      setStatus('Drag to move · corners and edges resize · Delete removes.', 'busy')
+    })
 
     stamp.addEventListener('dblclick', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      placements = placements.filter((p) => p.id !== placement.id)
-      stamp.remove()
-      setStatus('Signature stamp removed.', 'ok')
+      removePlacement(placement.id)
     })
+
+    removeBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    removeBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      removePlacement(placement.id)
+    })
+
+    for (const handle of stamp.querySelectorAll<HTMLButtonElement>('.pdf-sig-handle')) {
+      handle.addEventListener('pointerdown', (e) => {
+        if (placing) return
+        e.preventDefault()
+        e.stopPropagation()
+        selectThis()
+        const name = handle.dataset.handle as ResizeHandle | undefined
+        if (!name) return
+        startGesture(
+          {
+            kind: 'resize',
+            pointerId: e.pointerId,
+            handle: name,
+            origin: {
+              x: placement.x,
+              y: placement.y,
+              width: placement.width,
+              height: placement.height,
+            },
+          },
+          handle,
+          e.pointerId,
+        )
+        setStatus('Drag to resize. Aspect ratio stays locked.', 'busy')
+      })
+    }
 
     stage.append(stamp)
   }
@@ -413,37 +610,44 @@ export function mountPdfFillSign(root: HTMLElement) {
     if (!sourceBytes) return
     setStatus('Rendering page preview…', 'busy')
     try {
+      previewRo?.disconnect()
       const { canvas, pageWidth: w, pageHeight: h } = await renderPageBase(sourceBytes, pageIndex)
       pageWidth = w
       pageHeight = h
 
       const stage = el('div', { class: 'pdf-preview-stage' })
       stage.append(canvas)
-
-      // displayScale maps PDF points → CSS pixels of the stage
-      // canvas is shown at width 100%, so we sync after layout
       previewHost.replaceChildren(stage)
 
       const syncStamps = () => {
-        const displayScale = canvas.getBoundingClientRect().width / pageWidth
+        displayScale = canvas.getBoundingClientRect().width / pageWidth
         stage.querySelectorAll('.pdf-sig-stamp').forEach((node) => node.remove())
         for (const placement of placements.filter((p) => p.pageIndex === pageIndex)) {
-          mountStamp(stage, placement, displayScale)
+          mountStamp(stage, placement)
         }
+        paintSelection()
         canvas.style.cursor = placing ? 'crosshair' : 'default'
       }
 
-      // Wait a frame so CSS width is applied
       requestAnimationFrame(syncStamps)
+
+      previewRo = new ResizeObserver(() => layoutPlacedStamps())
+      previewRo.observe(canvas)
+
+      canvas.addEventListener('pointerdown', () => {
+        if (placing) return
+        selectedId = null
+        paintSelection()
+      })
 
       canvas.addEventListener('click', (e) => {
         if (!placing || !signatureUrl) return
         const rect = canvas.getBoundingClientRect()
-        const displayScale = rect.width / pageWidth
+        displayScale = rect.width / pageWidth
         const cx = (e.clientX - rect.left) / displayScale
         const cy = (e.clientY - rect.top) / displayScale
 
-        const sigW = Math.max(40, Number(sigWidthInput.value) || 160)
+        const sigW = Math.max(MIN_STAMP_WIDTH, Number(sigWidthInput.value) || 160)
         const sigH = sigW * signatureAspect
 
         const placement: Placement = {
@@ -456,18 +660,19 @@ export function mountPdfFillSign(root: HTMLElement) {
         }
         clampPlacement(placement)
         placements.push(placement)
+        selectedId = placement.id
         placing = false
         placeBtn.textContent = 'Place signature (click page)'
         syncStamps()
         setStatus(
-          `Signature stamped on page ${pageIndex + 1}. Drag to move · double-click to remove.`,
+          `Signature stamped on page ${pageIndex + 1}. Drag to move · handles resize · × or Delete removes.`,
           'ok',
         )
       })
 
       setStatus(
         placements.length
-          ? `Page ${pageIndex + 1} · ${placements.length} stamp(s). Drag stamps to reposition.`
+          ? `Page ${pageIndex + 1} · ${placements.length} stamp(s). Drag to move, handles to resize.`
           : `Page ${pageIndex + 1} ready.`,
         'ok',
       )
@@ -481,6 +686,7 @@ export function mountPdfFillSign(root: HTMLElement) {
     downloadBtn.disabled = true
     placements = []
     formValues = []
+    selectedId = null
     try {
       sourceBytes = new Uint8Array(await file.arrayBuffer())
       const pdfDoc = await PDFDocument.load(sourceBytes)
@@ -536,10 +742,69 @@ export function mountPdfFillSign(root: HTMLElement) {
 
   clearPlacesBtn.addEventListener('click', () => {
     placements = []
+    selectedId = null
     placing = false
     placeBtn.textContent = 'Place signature (click page)'
     void refreshPreview()
   })
+
+  sigWidthInput.addEventListener('input', () => {
+    const selected = placements.find((p) => p.id === selectedId)
+    if (!selected || !pageWidth) return
+    const width = Math.max(MIN_STAMP_WIDTH, Number(sigWidthInput.value) || MIN_STAMP_WIDTH)
+    const height = width * (selected.height / selected.width)
+    const next = clampStamp(
+      {
+        x: selected.x + selected.width / 2 - width / 2,
+        y: selected.y + selected.height / 2 - height / 2,
+        width,
+        height,
+      },
+      pageWidth,
+      pageHeight,
+    )
+    selected.x = next.x
+    selected.y = next.y
+    selected.width = next.width
+    selected.height = next.height
+    layoutPlacedStamps()
+  })
+
+  const onStampKey = (e: KeyboardEvent) => {
+    if (!selectedId) return
+    const target = e.target
+    if (
+      target instanceof HTMLElement &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+    ) {
+      return
+    }
+    const selected = placements.find((p) => p.id === selectedId)
+    if (!selected) return
+
+    if (e.key === 'Escape') {
+      selectedId = null
+      paintSelection()
+      return
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault()
+      removePlacement(selected.id)
+      return
+    }
+
+    const step = e.shiftKey ? 10 : 1
+    if (e.key === 'ArrowLeft') selected.x -= step
+    else if (e.key === 'ArrowRight') selected.x += step
+    else if (e.key === 'ArrowUp') selected.y += step
+    else if (e.key === 'ArrowDown') selected.y -= step
+    else return
+
+    e.preventDefault()
+    clampPlacement(selected)
+    layoutPlacedStamps()
+  }
+  window.addEventListener('keydown', onStampKey)
 
   const usePadBtn = el('button', {
     class: 'btn btn-secondary',
@@ -576,28 +841,21 @@ export function mountPdfFillSign(root: HTMLElement) {
       const canvas = document.createElement('canvas')
       canvas.width = 480
       canvas.height = Math.round((480 * bitmap.height) / bitmap.width)
-      const ctx = canvas.getContext('2d')
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
       if (!ctx) throw new Error('Canvas unsupported.')
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
       bitmap.close()
-      const blob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(
-          (b) => (b ? resolve(b) : reject(new Error('Encode failed.'))),
-          'image/png',
-        )
-      })
-      signaturePng = new Uint8Array(await blob.arrayBuffer())
+      knockoutPaperFromContext(ctx, canvas.width, canvas.height)
+      const encoded = await encodeTransparentSignature(canvas)
+      signaturePng = encoded.bytes
       if (signatureUrl) URL.revokeObjectURL(signatureUrl)
-      signatureUrl = URL.createObjectURL(blob)
-      signatureAspect = canvas.height / canvas.width
-      // Mirror onto pad for consistency
+      signatureUrl = URL.createObjectURL(encoded.blob)
+      signatureAspect = encoded.height / encoded.width
       if (sigCtx) {
         clearPad()
         sigCtx.drawImage(canvas, 0, 0, sigPad.width, sigPad.height)
       }
-      setStatus('Signature image loaded.', 'ok')
+      setStatus('Signature image loaded. White background removed.', 'ok')
       void refreshPreview()
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'Could not load signature image.', 'error')
@@ -643,12 +901,12 @@ export function mountPdfFillSign(root: HTMLElement) {
           el('h3', { class: 'pdf-section-title', text: 'Signature' }),
           el('p', {
             class: 'field-hint',
-            text: 'Draw or upload, place on the page, then drag to fine-tune. Double-click a stamp to remove it.',
+            text: 'Draw or upload, then place on the page. After placing you can drag to move, pull the handles to resize, or press Delete to remove. White backgrounds are stripped from uploaded ink.',
           }),
           sigPad,
           el('div', { class: 'actions' }, [usePadBtn, clearPadBtn]),
           field('Or upload signature image', sigFile),
-          field('Stamp width (pt)', sigWidthInput),
+          field('Stamp width (pt) — selected or next', sigWidthInput),
           el('div', { class: 'actions' }, [placeBtn, clearPlacesBtn]),
           el('label', { class: 'field field-inline' }, [
             el('span', { class: 'field-label', text: 'Flatten form fields on download' }),
@@ -666,6 +924,8 @@ export function mountPdfFillSign(root: HTMLElement) {
   )
 
   return () => {
+    previewRo?.disconnect()
+    window.removeEventListener('keydown', onStampKey)
     if (signatureUrl) URL.revokeObjectURL(signatureUrl)
   }
 }

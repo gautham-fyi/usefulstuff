@@ -843,16 +843,138 @@ textarea.input {
   touch-action: none;
   border: 1px dashed color-mix(in srgb, var(--primary) 55%, transparent);
   border-radius: 4px;
-  background: color-mix(in srgb, var(--popover) 55%, transparent);
+  background: transparent;
   box-sizing: border-box;
   z-index: 2;
+}
+
+.pdf-sig-stamp.is-selected {
+  border-color: var(--primary);
+  z-index: 4;
 }
 
 .pdf-sig-stamp.is-dragging {
   cursor: grabbing;
   border-color: var(--primary);
   box-shadow: 0 8px 20px color-mix(in srgb, var(--foreground) 18%, transparent);
-  z-index: 3;
+  z-index: 5;
+}
+
+.pdf-sig-stamp-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.pdf-sig-handle {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  z-index: 6;
+}
+
+.pdf-sig-handle::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  background: var(--primary);
+  border: 1px solid var(--primary-foreground);
+  border-radius: 2px;
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--foreground) 25%, transparent);
+}
+
+.pdf-sig-handle[data-handle='nw'] {
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  cursor: nwse-resize;
+}
+
+.pdf-sig-handle[data-handle='ne'] {
+  right: 0;
+  top: 0;
+  transform: translate(50%, -50%);
+  cursor: nesw-resize;
+}
+
+.pdf-sig-handle[data-handle='se'] {
+  right: 0;
+  bottom: 0;
+  transform: translate(50%, 50%);
+  cursor: nwse-resize;
+}
+
+.pdf-sig-handle[data-handle='sw'] {
+  left: 0;
+  bottom: 0;
+  transform: translate(-50%, 50%);
+  cursor: nesw-resize;
+}
+
+.pdf-sig-handle[data-handle='n'] {
+  left: 50%;
+  top: 0;
+  transform: translate(-50%, -50%);
+  cursor: ns-resize;
+}
+
+.pdf-sig-handle[data-handle='s'] {
+  left: 50%;
+  bottom: 0;
+  transform: translate(-50%, 50%);
+  cursor: ns-resize;
+}
+
+.pdf-sig-handle[data-handle='e'] {
+  right: 0;
+  top: 50%;
+  transform: translate(50%, -50%);
+  cursor: ew-resize;
+}
+
+.pdf-sig-handle[data-handle='w'] {
+  left: 0;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  cursor: ew-resize;
+}
+
+.pdf-sig-remove {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translate(-50%, calc(-100% - 6px));
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--foreground);
+  color: var(--primary-foreground);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 7;
+}
+
+.pdf-sig-remove:hover,
+.pdf-sig-remove:focus-visible {
+  background: var(--destructive);
+}
+
+@media (pointer: coarse) {
+  .pdf-sig-handle {
+    width: 24px;
+    height: 24px;
+  }
 }
 
 @keyframes rise {

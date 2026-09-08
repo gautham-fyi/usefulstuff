@@ -34,6 +34,22 @@ test('PDF fill & sign loads form fixture and downloads', async ({ page }) => {
 
   const stamp = page.locator('.pdf-sig-stamp')
   await expect(stamp).toHaveCount(1)
+  await expect(stamp).toHaveClass(/is-selected/)
+  await expect(stamp).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+
+  const beforeResize = await stamp.boundingBox()
+  expect(beforeResize).toBeTruthy()
+  const handle = page.locator('.pdf-sig-handle[data-handle="se"]')
+  await expect(handle).toBeVisible()
+  const handleBox = await handle.boundingBox()
+  expect(handleBox).toBeTruthy()
+  await page.mouse.move(handleBox!.x + handleBox!.width / 2, handleBox!.y + handleBox!.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handleBox!.x + 56, handleBox!.y + 24, { steps: 5 })
+  await page.mouse.up()
+  const afterResize = await stamp.boundingBox()
+  expect(afterResize).toBeTruthy()
+  expect(afterResize!.width).toBeGreaterThan(beforeResize!.width + 8)
 
   const stampBox = await stamp.boundingBox()
   expect(stampBox).toBeTruthy()
