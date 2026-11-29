@@ -7,8 +7,6 @@ Static, client-side utility toolkit. Deploy as plain assets on Cloudflare Pages 
 
 **No login. No server compute. Files and text stay in the browser.**
 
-> After you publish the GitHub repo, update badge / Security Advisory URLs if the owner or name differs from `gautham-fyi/usefulstuff`.
-
 ## Tools
 
 - **Drive → CDN** — Google Drive share link → direct / CDN / embed URLs
